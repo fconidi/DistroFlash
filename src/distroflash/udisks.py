@@ -124,7 +124,7 @@ class UDisks:
         parts = []
         for offset, length, kind, name in (
             (mib, boot_offset - mib, "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "Windows"),
-            (boot_offset, BOOT_PART_BYTES, "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "UEFI_NTFS"),
+            (boot_offset, BOOT_PART_BYTES, "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "UEFI_NTFS"),
         ):
             guard()
             checkpoint()
@@ -133,6 +133,11 @@ class UDisks:
             part = result[0]
             self.wait_interface(part, "Partition")
             parts.append(part)
+        # Windows Setup must not mistake the USB loader for a system ESP.
+        # Match Rufus GPT UEFI:NTFS: Basic Data, with no automatic drive letter.
+        guard()
+        checkpoint()
+        self.call(parts[1], "Partition", "SetFlags", "(ta{sv})", (1 << 63, {}))
         for part, filesystem, label in ((parts[1], "vfat", "UEFI_NTFS"),
                                         (parts[0], "ntfs", "DISTROFLASH")):
             checkpoint()
