@@ -13,9 +13,19 @@ operations. No telemetry or online account is required.
 - **Linux:** hybrid USB-bootable ISO files and uncompressed IMG, RAW or BIN images.
 - **Windows:** standard Windows 10/11 x64 installation ISOs with UEFI boot files.
   The device receives a GPT partition table, a main NTFS partition containing the
-  original Windows files, and a small FAT EFI System Partition with the bundled
-  UEFI:NTFS loader and NTFS driver. Files above 4 GiB are copied whole; no WIM
-  splitting, recompression or temporary payload staging is needed.
+  original Windows files, and a small FAT partition with the bundled
+  UEFI:NTFS loader and NTFS driver. After verification that partition is set to
+  Basic Data with no drive letter, so Windows Setup does not use the USB drive as
+  a system partition. Files above 4 GiB are copied whole; no WIM splitting,
+  recompression or temporary payload staging is needed.
+
+Remove the USB drive when the PC restarts during Windows installation. If it
+starts from the drive again, Windows Setup says that an upgrade was started and
+the PC booted from installation media: remove the drive and choose **Yes** to
+continue (**No** starts a new installation).
+
+Windows USB drives created with DistroFlash 0.2.4 or earlier fail near the end
+of Windows Setup; create them again.
 
 The initial version targets Windows **UEFI x64**. Windows legacy BIOS, ARM64,
 custom ISOs and existing split-WIM source layouts are not supported. Firmware and
@@ -28,7 +38,7 @@ policy; universal boot compatibility is not guaranteed. There is no persistence;
 On Debian, Ubuntu or SysLinuxOS, install the downloaded Debian package:
 
 ```sh
-sudo apt install ./distroflash_0.2.4_all.deb
+sudo apt install ./distroflash_0.2.5_all.deb
 ```
 
 Launch **DistroFlash** from the applications menu or run `distroflash`.
@@ -85,7 +95,13 @@ USB/SD devices without changing them.
 DistroFlash crea chiavette USB Linux e Windows con interfaccia GTK, controlli sui
 dispositivi e verifica finale. Le ISO Windows vengono preparate per **UEFI x64**;
 i file originali vengono copiati interi su NTFS, senza suddivisione WIM. Una piccola
-partizione FAT contiene UEFI:NTFS per l’avvio. Nessuna persistenza: per una USB live persistente usa
+partizione FAT contiene UEFI:NTFS per l’avvio.
+Durante l’installazione di Windows, al primo riavvio stacca la chiavetta. Se il PC
+riparte dalla chiavetta e Windows Setup segnala un aggiornamento avviato dal supporto
+di installazione, stacca la chiavetta e scegli **Sì** per continuare (**No** ricomincia
+l’installazione). Le chiavette Windows create con la versione 0.2.4 o precedenti
+vanno ricreate.
+Nessuna persistenza: per una USB live persistente usa
 [DistroClone USB](https://github.com/fconidi/distroClone-usb).
 La lingua viene rilevata automaticamente, con inglese predefinito e supporto
 italiano, francese, tedesco e spagnolo.

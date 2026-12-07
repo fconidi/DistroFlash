@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.5
+
+- Fix Windows installation failing near the end of Setup with "Installation failed": the
+  USB loader partition is now converted to Basic Data with no drive letter after writing,
+  so Windows Setup no longer treats the USB drive as a system partition.
+  Windows USB drives created with earlier versions must be recreated.
+- Wait for a busy volume before giving up on unmounting it.
+
 ## 0.2.4
 
 - Point to DistroClone USB for persistent live USB drives in the write warning and the README.
