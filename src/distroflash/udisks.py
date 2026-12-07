@@ -77,7 +77,16 @@ class UDisks:
         raise RuntimeError(tr('Mount operation did not complete.'))
 
     def unmount(self, path):
-        self.call(path, "Filesystem", "Unmount", "(a{sv})", ({},))
+        # A file manager or indexer may be reading a freshly mounted volume.
+        for attempt in range(20):
+            try:
+                self.call(path, "Filesystem", "Unmount", "(a{sv})", ({},))
+                return
+            except GLib.Error as error:
+                if (Gio.DBusError.get_remote_error(error) != BUS + ".Error.DeviceBusy"
+                        or attempt == 19):
+                    raise
+                time.sleep(0.5)
 
     @contextmanager
     def mounted_iso(self, fd):
@@ -124,7 +133,7 @@ class UDisks:
         parts = []
         for offset, length, kind, name in (
             (mib, boot_offset - mib, "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "Windows"),
-            (boot_offset, BOOT_PART_BYTES, "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "UEFI_NTFS"),
+            (boot_offset, BOOT_PART_BYTES, "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "UEFI_NTFS"),
         ):
             guard()
             checkpoint()
@@ -133,11 +142,6 @@ class UDisks:
             part = result[0]
             self.wait_interface(part, "Partition")
             parts.append(part)
-        # Windows Setup must not mistake the USB loader for a system ESP.
-        # Match Rufus GPT UEFI:NTFS: Basic Data, with no automatic drive letter.
-        guard()
-        checkpoint()
-        self.call(parts[1], "Partition", "SetFlags", "(ta{sv})", (1 << 63, {}))
         for part, filesystem, label in ((parts[1], "vfat", "UEFI_NTFS"),
                                         (parts[0], "ntfs", "DISTROFLASH")):
             checkpoint()
@@ -146,8 +150,81 @@ class UDisks:
             guard()
             if self.properties(part, "Partition")["Table"] != path:
                 raise RuntimeError(tr('The partition changed during verification.'))
-            self.call(part, "Block", "Format", "(sa{sv})", (filesystem, options(label=label)))
+            self.call(part, "Block", "Format", "(sa{sv})", (filesystem, options(label=label, update_partition_type=False)))
             self.wait_interface(part, "Filesystem")
             if self.properties(part, "Block").get("IdType") != filesystem:
                 raise RuntimeError(tr('The created filesystem does not match the Windows layout.'))
         return tuple(parts)
+
+    def finalize_windows(self, path, boot, guard, checkpoint):
+        """Convert the verified, unmounted loader only after all filesystem I/O."""
+        checkpoint()
+        basic_data = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+        identity = None
+
+        def ready(kind=None, flags=None):
+            nonlocal identity
+            for _ in range(100):
+                # One snapshot: an interface wait followed by properties() can
+                # race a remove/add event between the two D-Bus requests.
+                obj = self.objects().get(boot, {})
+                part = obj.get(BUS + ".Partition", {})
+                block = obj.get(BUS + ".Block", {})
+                fs = obj.get(BUS + ".Filesystem")
+                if part and block and fs is not None:
+                    current = tuple(part.get(k) for k in ("Table", "UUID", "Offset", "Size"))
+                    if (current[0] != path or not current[1]
+                            or (identity is not None and current != identity)
+                            or block.get("IdType") != "vfat"):
+                        raise RuntimeError(tr('The partition changed during verification.'))
+                    identity = current
+                    if ((kind is None or part.get("Type") == kind)
+                            and (flags is None or part.get("Flags") == flags)):
+                        return part, fs
+                time.sleep(0.1)
+            raise RuntimeError(tr('Device not ready: ') + "Partition")
+
+        def unmounted(kind=None, flags=None):
+            # Rewriting the table re-adds the partitions, and the desktop may
+            # automount either of them again before the guard runs.
+            for attempt in range(5):
+                part, _ = ready(kind, flags)
+                try:
+                    for other, interfaces in self.objects().items():
+                        if (interfaces.get(BUS + ".Partition", {}).get("Table") == path
+                                and interfaces.get(BUS + ".Filesystem", {}).get("MountPoints")):
+                            self.unmount(other)
+                    guard()
+                    return part
+                except (GLib.Error, RuntimeError, OSError, ValueError):
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.5)
+
+        def change(method, signature, value, kind=None):
+            for attempt in range(5):
+                unmounted(kind)
+                try:
+                    self.call(boot, "Partition", method, signature, (value, {}))
+                    return
+                except GLib.Error as error:
+                    # Retry only a missing or busy object, after checking the
+                    # same partition UUID/geometry and disk identity again.
+                    if (Gio.DBusError.get_remote_error(error) not in {
+                            "org.freedesktop.DBus.Error.UnknownObject",
+                            "org.freedesktop.DBus.Error.UnknownMethod",
+                            BUS + ".Error.DeviceBusy"} or attempt == 4):
+                        raise
+                    time.sleep(0.5)
+
+        part = unmounted()
+        flags = part["Flags"] | (1 << 63)
+        checkpoint()
+        # Cooperative cancellation resumes after this pair, never between the
+        # attributes and type. An error still propagates; no success or rollback
+        # is claimed for a partially finalized stick. Attributes go first, so the
+        # partition is never Basic Data while still open to automounting.
+        change("SetFlags", "(ta{sv})", flags)
+        change("SetType", "(sa{sv})", basic_data)
+        unmounted(basic_data, flags)
+        checkpoint()

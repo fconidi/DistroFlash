@@ -163,6 +163,9 @@ def _write_windows(image, path, storage, guard, cancel, report):
                     tr('Installing UEFI:NTFS'), tr('Verifying UEFI:NTFS'))
     _copy_partition(data, image.entries, storage, cancel, report,
                     tr('Copying Windows'), tr('Verifying Windows'))
+    # Both _copy_partition calls have verified their files and unmounted.
+    # Keep the loader as ESP until no subsequent mount/readback is needed.
+    storage.finalize_windows(path, boot, guard, lambda: checkpoint(cancel))
 
 
 def _copy_partition(part, entries, storage, cancel, report, copying, verifying):

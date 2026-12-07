@@ -134,6 +134,31 @@ class WindowsIntegrationTests(unittest.TestCase):
 
 
 class WindowsWriteTests(unittest.TestCase):
+    def test_finalization_only_follows_both_successful_copies(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        for failed in (None, "boot", "data"):
+            with self.subTest(failed=failed):
+                events = []
+                storage = Mock()
+                storage.format_windows.return_value = ("data", "boot")
+                storage.finalize_windows.side_effect = lambda *a: events.append("finalize")
+                def copy(part, *args):
+                    events.append(part)
+                    if part == failed:
+                        raise Cancelled()
+                with patch("distroflash.engine.boot_files", return_value=[]), \
+                        patch("distroflash.engine._copy_partition", side_effect=copy):
+                    if failed:
+                        with self.assertRaises(Cancelled):
+                            _write_windows(SimpleNamespace(entries=[]), "disk", storage,
+                                           lambda: None, None, lambda *a: None)
+                        storage.finalize_windows.assert_not_called()
+                    else:
+                        _write_windows(SimpleNamespace(entries=[]), "disk", storage,
+                                       lambda: None, None, lambda *a: None)
+                        self.assertEqual(events, ["boot", "data", "finalize"])
+
     def test_readback_remains_required_without_another_wim_decompression(self):
         from types import SimpleNamespace
         for corrupt in (False, True):
@@ -146,12 +171,19 @@ class WindowsWriteTests(unittest.TestCase):
                 image = SimpleNamespace(entries=[(source, "install.wim", source.stat().st_size)],
                                         kind="windows")
                 mounts = []
+                finalized = []
+                active = set()
 
                 class Storage:
                     def format_windows(self, *args):
                         return "data", "boot"
 
+                    def finalize_windows(self, path, part, guard, checkpoint):
+                        self_outer.assertFalse(active)
+                        finalized.append((path, part))
+
                     def mount(self, part, readonly=False):
+                        active.add(part)
                         mounts.append((part, readonly))
                         if part == "data" and readonly and corrupt:
                             data = bytearray((target/"install.wim").read_bytes())
@@ -163,8 +195,9 @@ class WindowsWriteTests(unittest.TestCase):
                         return {"DeviceNumber": target.stat().st_dev}
 
                     def unmount(self, part):
-                        pass
+                        active.remove(part)
 
+                self_outer = self
                 with patch("distroflash.engine.run_tool", side_effect=AssertionError("Redundant WIM pass")):
                     if corrupt:
                         with self.assertRaises(OSError):
@@ -172,6 +205,7 @@ class WindowsWriteTests(unittest.TestCase):
                     else:
                         _write_windows(image, "device", Storage(), lambda: None, None, lambda *a: None)
                         self.assertEqual((target/"install.wim").read_bytes(), source.read_bytes())
+                self.assertEqual(finalized, [] if corrupt else [("device", "boot")])
                 self.assertEqual(mounts, [("boot", False), ("boot", True), ("data", False), ("data", True)])
 
 
