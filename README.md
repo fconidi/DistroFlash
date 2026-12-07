@@ -8,6 +8,10 @@ DistroFlash uses a three-step GTK interface: choose an image, select the USB/SD 
 then write and verify. It runs as a normal user; UDisks2 and Polkit authorize storage
 operations. No telemetry or online account is required.
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="DistroFlash: choose the image, select the USB device, write and verify" width="640">
+</p>
+
 ## Supported images
 
 - **Linux:** hybrid USB-bootable ISO files and uncompressed IMG, RAW or BIN images.
